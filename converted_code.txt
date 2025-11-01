@@ -1,0 +1,103 @@
+# <MARKDOWN-START>
+# PROCESSING CPG
+# <MARKDOWN-END>
+
+# <MARKDOWN-START>
+## Importing libs
+# <MARKDOWN-END>
+
+# <CODE-START>
+import pandas as pd
+import numpy as np
+import sys
+import os
+from pyspark.sql import SparkSession
+# <CODE-END>
+
+# <MARKDOWN-START>
+## Reading source data
+# <MARKDOWN-END>
+
+# <CODE-START>
+if 'spark' in locals() or 'spark' in globals():
+    print("SPARKSESSION OBJECT EXISTS.")
+else:
+    print("SPARKSESSION NOT FOUND.")
+    python_path = str(sys.executable).replace("\", "/")
+    if os.environ.get("PYSPARK_PYTHON"):
+        os.environ["PYSPARK_PYTHON"] = python_path
+    if os.environ.get("PYSPARK_DRIVER_PYTHON"):
+        os.environ["PYSPARK_DRIVER_PYTHON"] = python_path
+    if os.environ.get('HADOOP_HOME'):
+        os.environ['HADOOP_HOME'] = "C:/hadoop"
+    if os.environ.get('hadoop.home.dir'):
+        os.environ['hadoop.home.dir'] = "C:/hadoop"
+    spark = SparkSession.builder.appName("PandasToSpark").getOrCreate()
+
+df_spark = spark.read.csv("data.csv", header=True, inferSchema=True)
+df = df_spark.toPandas()
+# <CODE-END>
+
+# <MARKDOWN-START>
+## Main transformation code
+# <MARKDOWN-END>
+
+# <CODE-START>
+# Convert column names to lowercase and replace spaces with underscores
+df.columns = df.columns.str.lower().str.replace(' ', '_')
+
+# Add new derived columns
+df['price_per_kg'] = np.round(df['price_usd'] / df['weight_kg'], 6)
+df['high_seller_flag'] = np.where(df['units_sold'] > 500, 'Yes', 'No')
+
+# Filter products with price > 20 USD
+df_filtered = df[df['price_usd'] > 20]
+
+# Group by category and calculate summary stats
+category_summary = (
+df.groupby('category')
+    .agg(
+        total_units=('units_sold', 'sum'),
+        avg_price=('price_usd', 'mean'),
+        total_revenue=('revenue', 'sum')
+    )
+    .reset_index()
+)
+
+# Sort by highest revenue
+df_sorted = df.sort_values(by='revenue', ascending=False)
+
+# Rename columns for clarity
+df_renamed = df.rename(columns={'price_usd': 'unit_price_usd'})
+
+# Drop duplicates and missing values (if any)
+df_cleaned = df.drop_duplicates().dropna()
+
+# Create categorical encoding for category
+df['category_code'] = df['category'].astype('category').cat.codes
+
+# Normalize price column (min-max scaling)
+df['price_scaled'] = (df['price_usd'] - df['price_usd'].min()) / (df['price_usd'].max() - df['price_usd'].min())
+# <CODE-END>
+
+# <MARKDOWN-START>
+## Result
+# <MARKDOWN-END>
+
+# <CODE-START>
+print(df.head(5))
+# <CODE-END>
+
+# <CODE-START>
+print(category_summary)
+# <CODE-END>
+
+# <MARKDOWN-START>
+## Writing
+# <MARKDOWN-END>
+
+# <CODE-START>
+df_spark_output = spark.createDataFrame(df)
+df_spark_output.write.csv("output.csv", header=True, mode="overwrite")
+# <CODE-END>
+
